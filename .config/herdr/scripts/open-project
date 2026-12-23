@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Fuzzy-pick a project folder and open it in a new herdr workspace running claude.
+#   enter   → new workspace + claude
+#   ctrl-o  → new workspace with a plain shell
+set -euo pipefail
+
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+
+ROOT="${HERDR_PROJECTS_ROOT:-$HOME/src/github.com/monzo}"
+HERDR="${HERDR_BIN_PATH:-herdr}"
+
+list_projects() {
+  cd "$ROOT"
+  for dir in */; do
+    dir="${dir%/}"
+    if [[ "$dir" == *worktrees ]]; then
+      # Worktree containers: list the checkouts inside instead of the container
+      for wt in "$dir"/*/; do
+        [[ -d "$wt" ]] && echo "${wt%/}"
+      done
+    else
+      echo "$dir"
+    fi
+  done
+}
+
+preview='d="'"$ROOT"'/{}"
+b=$(git -C "$d" branch --show-current 2>/dev/null) && printf "\033[36m %s\033[0m\n\n" "$b"
+git -C "$d" log --oneline -5 --color=always 2>/dev/null; echo
+ls -1 "$d" | head -40'
+
+out=$(list_projects | fzf \
+  --prompt="project › " \
+  --header="enter: claude · ctrl-o: shell" \
+  --expect=ctrl-o \
+  --layout=reverse --border=rounded --info=inline \
+  --preview="$preview" --preview-window=right,50%,border-left \
+  --color="fg+:#f6f0ff,bg+:#3a2357,hl:#ff7edb,hl+:#ff7edb,prompt:#ff7edb,pointer:#ff7edb,border:#6d5a8f,header:#8b7bb0,info:#8b7bb0") || exit 0
+
+key=$(sed -n 1p <<<"$out")
+project=$(sed -n 2p <<<"$out")
+[[ -z "$project" ]] && exit 0
+
+dir="$ROOT/$project"
+pane=$("$HERDR" workspace create --cwd "$dir" --label "$project" --focus |
+  jq -r '.result.root_pane.pane_id')
+
+if [[ "$key" != "ctrl-o" ]]; then
+  "$HERDR" pane run "$pane" claude >/dev/null
+fi
